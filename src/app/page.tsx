@@ -3,7 +3,11 @@ import { getSupabaseServer } from "@/lib/kanban/server";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams?: { quadro?: string | string[] };
+}) {
   const supabase = await getSupabaseServer();
   const {
     data: { user },
@@ -47,8 +51,7 @@ export default async function HomePage() {
       .select("id, nome")
       .eq("escritorio_id", profile.escritorio_id)
       .is("arquivado_em", null)
-      .order("created_at", { ascending: true })
-      .limit(1),
+      .order("created_at", { ascending: true }),
     supabase
       .from("profiles")
       .select("id, nome")
@@ -57,7 +60,11 @@ export default async function HomePage() {
       .order("nome", { ascending: true }),
   ]);
 
-  const quadroAtivo = quadros?.[0];
+  const quadroPedido = Array.isArray(searchParams?.quadro)
+    ? searchParams?.quadro[0]
+    : searchParams?.quadro;
+  const quadroAtivo =
+    quadros?.find((q) => q.id === quadroPedido) ?? quadros?.[0];
   if (!quadroAtivo) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
@@ -99,6 +106,8 @@ export default async function HomePage() {
   return (
     <KanbanBoard
       quadroNome={quadroAtivo.nome}
+      quadroAtivoId={quadroAtivo.id}
+      quadros={quadros ?? []}
       colunas={colunas ?? []}
       tarefasIniciais={tarefas ?? []}
       itensIniciais={itens ?? []}
