@@ -11,10 +11,6 @@ export default function LoginPage() {
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -22,6 +18,12 @@ export default function LoginPage() {
     setCarregando(true);
 
     try {
+      // Cria o cliente só no envio do formulário: assim o build (pré-renderização
+      // de /login) não depende das variáveis do Supabase, como em deploys de preview.
+      const supabase = createBrowserClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+      );
       const { error: authError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
