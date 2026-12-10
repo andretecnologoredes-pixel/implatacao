@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   montarArvoreSubitens,
   reordenar,
@@ -37,8 +38,15 @@ export interface TarefaKanban {
   coluna_id: string | null;
 }
 
+export interface QuadroResumo {
+  id: string;
+  nome: string;
+}
+
 interface KanbanBoardProps {
   quadroNome: string;
+  quadroAtivoId?: string;
+  quadros?: QuadroResumo[];
   colunas: ColunaKanban[];
   tarefasIniciais: TarefaKanban[];
   itensIniciais: SubItemBase[];
@@ -52,8 +60,18 @@ const COR_CRITICIDADE: Record<CriticidadeTarefa, string> = {
   critico: "bg-rose-100 text-rose-800",
 };
 
+function normalizarBusca(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 export function KanbanBoard({
   quadroNome,
+  quadroAtivoId,
+  quadros = [],
   colunas,
   tarefasIniciais,
   itensIniciais,
@@ -65,6 +83,11 @@ export function KanbanBoard({
   const [arrastandoId, setArrastandoId] = useState<string | null>(null);
   const [alvoColunaId, setAlvoColunaId] = useState<string | null>(null);
   const [erroBanner, setErroBanner] = useState<string | null>(null);
+  const router = useRouter();
+
+  // Busca e navegação no celular (uma coluna por vez)
+  const [busca, setBusca] = useState("");
+  const [colunaMobileId, setColunaMobileId] = useState<string | null>(null);
 
   // Estado de criação rápida
   const [colunaNovaTarefa, setColunaNovaTarefa] = useState<string | null>(null);
@@ -86,6 +109,36 @@ export function KanbanBoard({
   const mapaMembros = useMemo(
     () => new Map(membros.map((m) => [m.id, m.nome])),
     [membros]
+  );
+
+  const termoBusca = normalizarBusca(busca);
+
+  const tarefasVisiveis = useMemo(() => {
+    const ativas = tarefas.filter((t) => !t.cancelada_em);
+    if (!termoBusca) return ativas;
+    return ativas.filter((t) => {
+      const alvo = normalizarBusca(
+        [t.titulo, t.descricao ?? "", mapaMembros.get(t.responsible_id) ?? ""].join(" ")
+      );
+      return alvo.includes(termoBusca);
+    });
+  }, [tarefas, termoBusca, mapaMembros]);
+
+  const contagemPorColuna = useMemo(() => {
+    const mapa = new Map<string, number>();
+    for (const t of tarefasVisiveis) {
+      if (!t.coluna_id) continue;
+      mapa.set(t.coluna_id, (mapa.get(t.coluna_id) ?? 0) + 1);
+    }
+    return mapa;
+  }, [tarefasVisiveis]);
+
+  const colunaMobileAtiva =
+    colunasOrdenadas.find((c) => c.id === colunaMobileId)?.id ?? colunasOrdenadas[0]?.id ?? null;
+
+  const mapaColunas = useMemo(
+    () => new Map(colunas.map((c) => [c.id, c.nome])),
+    [colunas]
   );
 
   const tarefaAberta = useMemo(
@@ -129,6 +182,16 @@ export function KanbanBoard({
     setTarefas(resultado.lista);
     setArrastandoId(null);
     setAlvoColunaId(null);
+    setErroBanner(null);
+    void persistirOrdem(colunaDestinoId, resultado.coluna, snapshot);
+  }
+
+  function handleMoverParaColuna(taskId: string, colunaDestinoId: string) {
+    const tarefa = tarefas.find((t) => t.id === taskId);
+    if (!tarefa || tarefa.coluna_id === colunaDestinoId) return;
+    const snapshot = tarefas;
+    const resultado = reordenar(tarefas, taskId, colunaDestinoId, null, colunasOrdenadas);
+    setTarefas(resultado.lista);
     setErroBanner(null);
     void persistirOrdem(colunaDestinoId, resultado.coluna, snapshot);
   }
@@ -233,7 +296,7 @@ export function KanbanBoard({
     return nos.map((no) => (
       <div key={no.item.id} className="space-y-1">
         <div
-          className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm"
+          className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm"
           style={{ marginLeft: `${(no.nivel - 1) * 16}px` }}
         >
           <label className="flex cursor-pointer items-center gap-2">
@@ -251,7 +314,7 @@ export function KanbanBoard({
             <button
               type="button"
               onClick={() => setSubitemPaiId(no.item.id)}
-              className="text-xs text-sky-700 hover:underline"
+              className="shrink-0 text-xs text-sky-700 hover:underline"
             >
               + sub-item
             </button>
@@ -264,17 +327,97 @@ export function KanbanBoard({
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-100 text-slate-900">
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4 shadow-sm">
-        <div>
-          <h1 className="text-lg font-semibold text-slate-900">{quadroNome}</h1>
-          <p className="text-xs text-slate-500">
-            Arraste os cartões entre colunas para atualizar o status automaticamente
-          </p>
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white shadow-sm md:static">
+        <div className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between md:gap-4 md:px-6 md:py-4">
+          <div className={`min-w-0 ${quadros.length > 1 ? "hidden md:block" : ""}`}>
+            <h1 className="truncate text-base font-semibold text-slate-900 md:text-lg">
+              {quadroNome}
+            </h1>
+            <p className="hidden text-xs text-slate-500 md:block">
+              Arraste os cartões entre colunas para atualizar o status automaticamente
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center md:shrink-0">
+            {quadros.length > 1 && (
+              <select
+                aria-label="Quadro"
+                value={quadroAtivoId ?? ""}
+                onChange={(e) => {
+                  setBusca("");
+                  setColunaMobileId(null);
+                  router.push(`/?quadro=${encodeURIComponent(e.target.value)}`);
+                }}
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-base text-slate-800 sm:w-auto md:py-1.5 md:text-sm"
+              >
+                {quadros.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.nome}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="relative">
+              <input
+                type="search"
+                inputMode="search"
+                placeholder="Buscar cartões..."
+                aria-label="Buscar cartões"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-base placeholder:text-slate-400 sm:w-64 md:py-1.5 md:text-sm"
+              />
+            </div>
+          </div>
         </div>
+
+        {!termoBusca && colunasOrdenadas.length > 0 && (
+          <nav
+            aria-label="Colunas"
+            className="flex gap-2 overflow-x-auto px-4 pb-3 md:hidden"
+          >
+            {colunasOrdenadas.map((coluna) => {
+              const ativa = coluna.id === colunaMobileAtiva;
+              return (
+                <button
+                  key={coluna.id}
+                  type="button"
+                  onClick={(e) => {
+                    setColunaMobileId(coluna.id);
+                    e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  }}
+                  aria-pressed={ativa}
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                    ativa
+                      ? "border-slate-900 bg-slate-900 text-white"
+                      : "border-slate-300 bg-white text-slate-700"
+                  }`}
+                >
+                  {coluna.nome}
+                  <span
+                    className={`rounded-full px-1.5 text-[11px] ${
+                      ativa ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {contagemPorColuna.get(coluna.id) ?? 0}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        {termoBusca && (
+          <p className="px-4 pb-3 text-xs text-slate-500 md:hidden">
+            {tarefasVisiveis.length === 0
+              ? "Nenhum cartão encontrado."
+              : `${tarefasVisiveis.length} cartão(ões) encontrado(s) em todas as colunas.`}
+          </p>
+        )}
       </header>
 
       {erroBanner && (
-        <div className="mx-6 mt-4 flex items-center justify-between rounded-md border border-rose-300 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+        <div className="mx-3 mt-3 flex items-center justify-between gap-3 rounded-md md:mx-6 md:mt-4 border border-rose-300 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
           <span>{erroBanner}</span>
           <button
             type="button"
@@ -286,11 +429,17 @@ export function KanbanBoard({
         </div>
       )}
 
-      <main className="flex flex-1 gap-4 overflow-x-auto p-6">
+      <main className="flex flex-1 flex-col gap-4 p-3 md:flex-row md:overflow-x-auto md:p-6">
         {colunasOrdenadas.map((coluna) => {
-          const cartoesColuna = tarefas
-            .filter((t) => t.coluna_id === coluna.id && !t.cancelada_em)
+          const cartoesColuna = tarefasVisiveis
+            .filter((t) => t.coluna_id === coluna.id)
             .sort((a, b) => a.ordem - b.ordem);
+
+          // No celular: sem busca, mostra só a coluna escolhida nas abas;
+          // com busca, mostra todas as colunas que têm resultados.
+          const visivelNoCelular = termoBusca
+            ? cartoesColuna.length > 0
+            : coluna.id === colunaMobileAtiva;
 
           return (
             <section
@@ -304,7 +453,7 @@ export function KanbanBoard({
                 e.preventDefault();
                 handleDrop(coluna.id, null);
               }}
-              className={`flex w-80 shrink-0 flex-col rounded-xl border bg-slate-50 p-3 transition ${
+              className={`${visivelNoCelular ? "flex" : "hidden"} w-full flex-col rounded-xl border bg-slate-50 p-3 transition md:flex md:w-80 md:shrink-0 ${
                 alvoColunaId === coluna.id ? "border-sky-500 bg-sky-50/40" : "border-slate-200"
               }`}
             >
@@ -336,7 +485,7 @@ export function KanbanBoard({
                         handleDrop(coluna.id, cartao.id);
                       }}
                       onClick={() => setTarefaAbertaId(cartao.id)}
-                      className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 shadow-sm transition hover:border-slate-300 hover:shadow"
+                      className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 shadow-sm transition hover:border-slate-300 hover:shadow active:bg-slate-50"
                     >
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <span
@@ -353,7 +502,7 @@ export function KanbanBoard({
                         )}
                       </div>
 
-                      <h3 className="text-sm font-medium text-slate-900">{cartao.titulo}</h3>
+                      <h3 className="break-words text-sm font-medium text-slate-900">{cartao.titulo}</h3>
 
                       <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
                         <span>{mapaMembros.get(cartao.responsible_id) ?? "Responsável"}</span>
@@ -375,7 +524,7 @@ export function KanbanBoard({
                     placeholder="Título do cartão..."
                     value={novoTitulo}
                     onChange={(e) => setNovoTitulo(e.target.value)}
-                    className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm"
+                    className="w-full rounded border border-slate-300 px-2.5 py-1.5 text-base md:text-sm"
                     autoFocus
                   />
                   <div className="flex gap-2">
@@ -436,34 +585,86 @@ export function KanbanBoard({
 
       {tarefaAberta && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4"
           onClick={() => {
             setTarefaAbertaId(null);
             setSubitemPaiId(null);
           }}
         >
           <div
-            className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-h-[90vh] sm:rounded-xl sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <span className="text-xs uppercase tracking-wide text-slate-400">
                   Status: {tarefaAberta.status}
                 </span>
-                <h2 className="text-lg font-semibold text-slate-900">{tarefaAberta.titulo}</h2>
+                <h2 className="break-words text-lg font-semibold text-slate-900">
+                  {tarefaAberta.titulo}
+                </h2>
               </div>
               <button
                 type="button"
+                aria-label="Fechar"
                 onClick={() => setTarefaAbertaId(null)}
-                className="rounded px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
+                className="shrink-0 rounded px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
               >
                 ✕
               </button>
             </div>
 
+            <dl className="mb-4 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+              <div>
+                <dt className="text-slate-400">Coluna</dt>
+                <dd className="font-medium text-slate-800">
+                  {(tarefaAberta.coluna_id && mapaColunas.get(tarefaAberta.coluna_id)) ?? "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Responsável</dt>
+                <dd className="font-medium text-slate-800">
+                  {mapaMembros.get(tarefaAberta.responsible_id) ?? "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Prazo</dt>
+                <dd className="font-medium text-slate-800">{tarefaAberta.data_limite ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Criticidade</dt>
+                <dd>
+                  <span
+                    className={`inline-block rounded px-2 py-0.5 text-[11px] font-medium ${
+                      COR_CRITICIDADE[tarefaAberta.criticidade]
+                    }`}
+                  >
+                    {tarefaAberta.criticidade}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+
+            {/* No celular o arrastar não funciona: permite mover pelo seletor */}
+            <label className="mb-4 block md:hidden">
+              <span className="mb-1 block text-xs text-slate-400">Mover para coluna</span>
+              <select
+                value={tarefaAberta.coluna_id ?? ""}
+                onChange={(e) => handleMoverParaColuna(tarefaAberta.id, e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-base text-slate-800"
+              >
+                {colunasOrdenadas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             {tarefaAberta.descricao && (
-              <p className="mb-4 rounded bg-slate-50 p-3 text-sm text-slate-700">
+              <p className="mb-4 whitespace-pre-line break-words rounded bg-slate-50 p-3 text-sm text-slate-700">
                 {tarefaAberta.descricao}
               </p>
             )}
@@ -486,7 +687,7 @@ export function KanbanBoard({
                   }
                   value={novoSubitemTitulo}
                   onChange={(e) => setNovoSubitemTitulo(e.target.value)}
-                  className="flex-1 rounded border border-slate-300 px-3 py-1.5 text-sm"
+                  className="min-w-0 flex-1 rounded border border-slate-300 px-3 py-1.5 text-base md:text-sm"
                 />
                 <button
                   type="submit"
